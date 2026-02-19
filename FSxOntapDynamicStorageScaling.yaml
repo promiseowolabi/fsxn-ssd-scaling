@@ -1,0 +1,342 @@
+AWSTemplateFormatVersion: 2010-09-09
+
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of
+# this software and associated documentation files (the "Software"), to deal in
+# the Software without restriction, including without limitation the rights to
+# use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+# the Software, and to permit persons to whom the Software is furnished to do so.
+# 
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+# FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+# COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+# IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+# CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Description: Dynamically scale an Amazon FSx for NetApp ONTAP file system based on CloudWatch Alarm
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+    - Label:
+        default: Dynamic Storage Scaling Parameters
+      Parameters:
+        - FileSystemId
+        - LowFreeDataStorageCapacityThreshold   
+        - PercentIncrease     
+        - EmailAddress
+        
+    ParameterLabels:
+      EmailAddress:
+        default: Email address
+      FileSystemId:
+        default: File system ID
+      PercentIncrease:
+        default: Percentage Capacity increase
+      LowFreeDataStorageCapacityThreshold:
+        default: Threshold
+
+Parameters:
+  LambdaS3Bucket:
+    Description: S3 bucket containing the Lambda deployment package
+    Type: String
+  LambdaS3Key:
+    Description: S3 key for the Lambda deployment package
+    Type: String
+    Default: fsx/DynamicScaling/lambda_function.zip
+  EmailAddress:
+    Description: The email address for alarm notification.
+    Type: String
+  FileSystemId:
+    AllowedPattern: ^(fs-)([a-z0-9]{17})$
+    Description: Amazon FSx file system ID
+    Type: String
+  LowFreeDataStorageCapacityThreshold:
+    ConstraintDescription: Must be an integer.
+    Description: Used storage capacity threshold (%)
+    Type: Number
+  PercentIncrease:
+    Description: Base percentage capacity increase (10-100%). Actual increment may be adjusted based on growth rate.
+    Type: Number
+    Default: 20
+    MaxValue: 100
+    MinValue: 10
+  MinHoursBetweenScaling:
+    Description: Minimum hours between scaling operations (cooldown period)
+    Type: Number
+    Default: 6
+    MinValue: 1
+    MaxValue: 24
+  EnableIntelligentScaling:
+    Description: Enable intelligent scaling based on growth rate analysis
+    Type: String
+    Default: "true"
+    AllowedValues:
+      - "true"
+      - "false"
+  MaxRetryAttempts:
+    Description: Maximum number of retry attempts for cooldown-blocked requests
+    Type: Number
+    Default: 12
+    MinValue: 1
+    MaxValue: 50
+  RetryDelayMinutes:
+    Description: Delay in minutes between consecutive retry attempts
+    Type: Number
+    Default: 5
+    MinValue: 1
+    MaxValue: 60
+  RetryBufferMinutes:
+    Description: Buffer in minutes after cooldown expires before retry
+    Type: Number
+    Default: 5
+    MinValue: 0
+    MaxValue: 60
+  ScheduleCleanupAgeDays:
+    Description: Age in days for cleaning up old failed schedules
+    Type: Number
+    Default: 7
+    MinValue: 1
+    MaxValue: 30
+  MaxIncrementPercent:
+    Description: Maximum scaling increment percentage (cap on adjusted increment)
+    Type: Number
+    Default: 100
+    MinValue: 10
+    MaxValue: 500
+
+Resources:
+  FSxOntapStorageScaler:
+    Type: AWS::Lambda::Function
+    Properties:
+        FunctionName: !Sub ${AWS::StackName}
+        Description: Amazon FSx for NetApp ONTAP dynamic storage scaling function
+        Environment:
+          Variables:
+            fileSystemId: !Ref FileSystemId
+            snsTopicArn: !Sub ${NotificationTopic}
+            percentIncrease: !Ref PercentIncrease
+            minHoursBetweenScaling: !Ref MinHoursBetweenScaling
+            enableIntelligentScaling: !Ref EnableIntelligentScaling
+            schedulerRoleArn: !Sub "arn:aws:iam::${AWS::AccountId}:role/EventBridgeScheduler-Role-${AWS::StackName}-${AWS::Region}"
+            maxRetryAttempts: !Ref MaxRetryAttempts
+            retryDelayMinutes: !Ref RetryDelayMinutes
+            retryBufferMinutes: !Ref RetryBufferMinutes
+            scheduleCleanupAgeDays: !Ref ScheduleCleanupAgeDays
+            maxIncrementPercent: !Ref MaxIncrementPercent
+        Handler: lambda_function.lambda_handler
+        Role: !Sub ${FSxOntapStorageScalerRole.Arn}
+        Code:
+           S3Bucket: !Ref LambdaS3Bucket
+           S3Key: !Ref LambdaS3Key
+        Runtime: python3.12
+        Timeout: 300
+
+  FSxOntapStorageScalerLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Sub ${FSxOntapStorageScaler}
+      Action: lambda:InvokeFunction
+      Principal: sns.amazonaws.com
+      SourceArn: !Sub arn:aws:sns:${AWS::Region}:${AWS::AccountId}:${AlarmTopic.TopicName}
+
+  FSxOntapStorageScalerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub FSxOntapStorageScaler-Role-${AWS::StackName}-${AWS::Region}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: lambda.amazonaws.com
+          Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/AWSLambdaExecute'
+      Path: /
+      Policies:
+      - PolicyName: !Sub FSxOntapStorageScaler-Policy-${AWS::StackName}-${AWS::Region}
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Effect: Allow
+            Action:
+            - logs:CreateLogGroup
+            - logs:CreateLogStream
+            - logs:PutLogEvents
+            Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/*"
+          - Effect: Allow
+            Action:
+            - fsx:UpdateFileSystem
+            - fsx:DescribeFileSystems
+            Resource: "*"
+          - Effect: Allow
+            Action:
+            - cloudwatch:GetMetricStatistics
+            - cloudwatch:GetMetricData
+            Resource: "*"
+          - Effect: Allow
+            Action:
+            - sns:Publish
+            Resource: !Sub arn:aws:sns:${AWS::Region}:${AWS::AccountId}:${AWS::StackName}-notifications
+          - Effect: Allow
+            Action:
+            - scheduler:CreateSchedule
+            - scheduler:DeleteSchedule
+            Resource: !Sub "arn:aws:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/fsx-retry-*"
+          - Effect: Allow
+            Action:
+            - scheduler:ListSchedules
+            Resource: "*"
+          - Effect: Allow
+            Action:
+            - iam:PassRole
+            Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/EventBridgeScheduler-Role-${AWS::StackName}-${AWS::Region}"
+            Condition:
+              StringEquals:
+                iam:PassedToService: scheduler.amazonaws.com
+  
+  EventBridgeSchedulerRole:
+    Type: AWS::IAM::Role
+    DependsOn: FSxOntapStorageScaler
+    Properties:
+      RoleName: !Sub EventBridgeScheduler-Role-${AWS::StackName}-${AWS::Region}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: scheduler.amazonaws.com
+          Action: sts:AssumeRole
+      Path: /
+      Policies:
+      - PolicyName: !Sub EventBridgeScheduler-Policy-${AWS::StackName}-${AWS::Region}
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Effect: Allow
+            Action:
+            - lambda:InvokeFunction
+            Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}"
+  SnsKey:
+    Type: 'AWS::KMS::Key'
+    Properties:
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'
+          Action: 'kms:*'
+          Resource: '*'
+
+        - Effect: Allow
+          Principal:
+            Service: !Sub 'sns.amazonaws.com'
+          Action:
+          - 'kms:Encrypt'
+          - 'kms:Decrypt'
+          - 'kms:ReEncrypt*'
+          - 'kms:GenerateDataKey*'
+          - 'kms:CreateGrant'
+          - 'kms:ListGrants'
+          - 'kms:DescribeKey'
+          Resource: '*'
+
+        - Effect: Allow
+          Principal:
+            Service: !Sub 'cloudwatch.amazonaws.com'
+          Action:
+          - 'kms:Decrypt'
+          - 'kms:GenerateDataKey*'
+          Resource: '*'
+
+        - Effect: Allow
+          Principal: 
+            Service: !Sub 'lambda.amazonaws.com'
+          Action:
+          - 'kms:Decrypt'
+          - 'kms:GenerateDataKey*'
+          Resource: '*'
+
+        - Effect: Allow
+          Principal: 
+            AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:role/${FSxOntapStorageScalerRole}'
+          Action:
+          - 'kms:Decrypt'
+          - 'kms:GenerateDataKey*'
+          Resource: '*'
+
+  AlarmTopic:
+    DependsOn: SnsKey
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: !Join [ '', [ !Ref FileSystemId, '-storage-capacity-alarm' ] ]
+      Subscription:
+      - Endpoint: !Sub arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}
+        Protocol: lambda
+      TopicName: !Join [ '', [ !Ref FileSystemId, '-storage-capacity-alarm' ] ]
+      KmsMasterKeyId: !Ref SnsKey
+
+  NotificationTopic:
+    DependsOn: SnsKey
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: !Sub ${AWS::StackName}-notifications
+      Subscription:
+      - Endpoint: !Ref EmailAddress
+        Protocol: "email"
+      TopicName: !Sub ${AWS::StackName}-notifications
+      KmsMasterKeyId: !Ref SnsKey
+
+  LowFreeDataStorageCapacityAlarm:
+    DependsOn: AlarmTopic
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmActions:
+      - !Sub ${AlarmTopic}
+      AlarmDescription: !Join [ '', [ 'Low free storage capacity alarm - ',!Ref FileSystemId ] ]
+      AlarmName: !Join [ '', [ 'Low free storage capacity alarm - ',!Ref FileSystemId ] ]
+      ComparisonOperator: GreaterThanThreshold
+      EvaluationPeriods: 5
+      Metrics: 
+      - Expression: "(m2*100)/m1"
+        Id: "e1"
+        Label: PercentageStorageUsed
+        ReturnData: true
+      - Id: "m1"
+        Label: StorageCapacity
+        MetricStat:
+          Metric:
+            Dimensions:
+              - Name: FileSystemId
+                Value: !Ref FileSystemId
+              - Name: StorageTier
+                Value: SSD
+              - Name: DataType
+                Value: All
+            MetricName: StorageCapacity
+            Namespace: AWS/FSx
+          Period: 60
+          Stat: Maximum
+        ReturnData: false
+      - Id: "m2"
+        Label: StorageUsed
+        MetricStat:
+          Metric:
+            Dimensions:
+              - Name: FileSystemId
+                Value: !Ref FileSystemId
+              - Name: StorageTier
+                Value: SSD
+              - Name: DataType
+                Value: All
+            MetricName: StorageUsed
+            Namespace: AWS/FSx
+          Period: 60
+          Stat: Average
+        ReturnData: false
+      Threshold: !Ref LowFreeDataStorageCapacityThreshold
+      TreatMissingData: missing

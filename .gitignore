@@ -1,0 +1,10 @@
+.DS_Store
+*.zip
+__pycache__/
+*.pyc
+.agents/
+.venv/
+.ipynb_checkpoints/
+*.swp
+*.swo
+*~
