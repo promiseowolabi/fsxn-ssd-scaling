@@ -106,6 +106,10 @@ Parameters:
     Default: 100
     MinValue: 10
     MaxValue: 500
+  GrowthThresholds:
+    Description: 'JSON array of growth thresholds: [[threshold%, multiplier, "label"], ...]. Leave empty for defaults.'
+    Type: String
+    Default: ""
 
 Resources:
   FSxOntapStorageScaler:
@@ -126,6 +130,7 @@ Resources:
             retryBufferMinutes: !Ref RetryBufferMinutes
             scheduleCleanupAgeDays: !Ref ScheduleCleanupAgeDays
             maxIncrementPercent: !Ref MaxIncrementPercent
+            growthThresholds: !Ref GrowthThresholds
         Handler: lambda_function.lambda_handler
         Role: !Sub ${FSxOntapStorageScalerRole.Arn}
         Code:

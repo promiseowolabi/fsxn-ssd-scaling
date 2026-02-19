@@ -27,6 +27,7 @@
 | `minHoursBetweenScaling` | 6 | 1-24 | Cooldown period |
 | `enableIntelligentScaling` | true | true/false | Enable intelligent logic |
 | `maxIncrementPercent` | 100 | 10-500 | Maximum scaling increment cap |
+| `growthThresholds` | (defaults) | JSON | Custom growth thresholds |
 | `maxRetryAttempts` | 12 | 1-50 | Max cooldown retry attempts |
 | `retryDelayMinutes` | 5 | 1-60 | Delay between retries |
 | `retryBufferMinutes` | 5 | 1-30 | Buffer after cooldown expires |

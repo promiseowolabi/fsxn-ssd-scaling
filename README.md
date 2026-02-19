@@ -92,10 +92,30 @@ When a scaling request is blocked by the cooldown period (default 6 hours), the 
 | `MinHoursBetweenScaling` | 6 | Cooldown period (hours) |
 | `EnableIntelligentScaling` | true | Enable growth-based scaling |
 | `MaxIncrementPercent` | 100 | Maximum scaling increment cap (10-500%) |
+| `GrowthThresholds` | (defaults) | Custom growth thresholds (JSON array) |
 | `MaxRetryAttempts` | 12 | Maximum cooldown retry attempts |
 | `RetryDelayMinutes` | 5 | Delay between consecutive retries |
 | `RetryBufferMinutes` | 5 | Buffer after cooldown expires |
 | `ScheduleCleanupAgeDays` | 7 | Delete old schedules after N days |
+
+### Custom Growth Thresholds
+
+The `GrowthThresholds` parameter allows customizing the growth rate categories. Format:
+
+```json
+[[20, 5.0, "extreme"], [10, 1.5, "rapid"], [5, 1.2, "moderate"], [1, 1.0, "normal"], [0, 0.8, "slow"]]
+```
+
+Each entry: `[threshold_percent, multiplier, label]`. The system checks thresholds in order and uses the first match where `growth_rate > threshold`.
+
+**Default thresholds:**
+- >20%/day → 5.0x (extreme)
+- 10-20%/day → 1.5x (rapid)
+- 5-10%/day → 1.2x (moderate)
+- 1-5%/day → 1.0x (normal)
+- <1%/day → 0.8x (slow)
+
+Leave empty to use defaults.
 
 ## Deployment
 
@@ -130,6 +150,7 @@ aws cloudformation create-stack \
     ParameterKey=MinHoursBetweenScaling,ParameterValue=6 \
     ParameterKey=EnableIntelligentScaling,ParameterValue=true \
     ParameterKey=MaxIncrementPercent,ParameterValue=100 \
+    ParameterKey=GrowthThresholds,ParameterValue="" \
     ParameterKey=MaxRetryAttempts,ParameterValue=12 \
     ParameterKey=RetryDelayMinutes,ParameterValue=5 \
     ParameterKey=RetryBufferMinutes,ParameterValue=5 \

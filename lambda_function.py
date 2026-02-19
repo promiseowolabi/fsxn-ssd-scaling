@@ -26,6 +26,26 @@ minHoursBetweenScaling = int(os.environ.get("minHoursBetweenScaling", "6"))
 enableIntelligentScaling = os.environ.get("enableIntelligentScaling", "true").lower() == "true"
 maxIncrementPercent = int(os.environ.get("maxIncrementPercent", "100"))
 
+# Growth thresholds configuration (data-driven)
+DEFAULT_GROWTH_THRESHOLDS = [
+    (20, 5.0, "extreme growth (>20%/day)"),
+    (10, 1.5, "rapid growth (10-20%/day)"),
+    (5, 1.2, "moderate growth (5-10%/day)"),
+    (1, 1.0, "normal growth (1-5%/day)"),
+    (0, 0.8, "slow growth (<1%/day)")
+]
+
+try:
+    growth_thresholds_json = os.environ.get("growthThresholds", "")
+    if growth_thresholds_json:
+        GROWTH_THRESHOLDS = json.loads(growth_thresholds_json)
+        print(f"[CONFIG] Using custom growth thresholds: {GROWTH_THRESHOLDS}")
+    else:
+        GROWTH_THRESHOLDS = DEFAULT_GROWTH_THRESHOLDS
+except (json.JSONDecodeError, ValueError) as e:
+    print(f"[CONFIG] Error parsing growthThresholds, using defaults: {e}")
+    GROWTH_THRESHOLDS = DEFAULT_GROWTH_THRESHOLDS
+
 # NEW: Retry configuration
 schedulerRoleArn = os.environ.get("schedulerRoleArn")
 maxRetryAttempts = int(os.environ.get("maxRetryAttempts", "12"))
@@ -490,22 +510,15 @@ def calculate_intelligent_increment(current_capacity, growth_analysis, max_capac
     
     print(f"[INCREMENT] Growth rate: {growth_percent_per_day:.2f}% per day")
     
-    # Adjust based on growth velocity
-    if growth_percent_per_day > 20:
-        adjustment = 5.0  # Extreme growth - maximum scaling
-        reason = "extreme growth detected (>20%/day)"
-    elif growth_percent_per_day > 10:
-        adjustment = 1.5  # Rapid growth - scale more aggressively
-        reason = "rapid growth detected (10-20%/day)"
-    elif growth_percent_per_day > 5:
-        adjustment = 1.2  # Moderate growth
-        reason = "moderate growth detected"
-    elif growth_percent_per_day < 1:
-        adjustment = 0.8  # Slow growth - scale conservatively
-        reason = "slow growth detected"
-    else:
-        adjustment = 1.0
-        reason = "normal growth pattern"
+    # Adjust based on growth velocity using data-driven thresholds
+    adjustment = 0.8  # Default to slow growth
+    reason = "slow growth (<1%/day)"
+    
+    for threshold, multiplier, label in GROWTH_THRESHOLDS:
+        if growth_percent_per_day > threshold:
+            adjustment = multiplier
+            reason = label
+            break
     
     print(f"[INCREMENT] Scaling adjustment: {adjustment}x ({reason})")
     adjusted_percent = min(maxIncrementPercent, max(10, int(base_percent * adjustment)))

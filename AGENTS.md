@@ -46,8 +46,9 @@ Two SNS topics: AlarmTopic (CloudWatch → Lambda) and NotificationTopic (Lambda
 ```python
 # Lines 1-28: Configuration and AWS clients
 fileSystemId, percentIncrease, snsTopicArn, minHoursBetweenScaling,
-enableIntelligentScaling, maxIncrementPercent, schedulerRoleArn, 
-maxRetryAttempts, retryDelayMinutes, retryBufferMinutes, scheduleCleanupAgeDays
+enableIntelligentScaling, maxIncrementPercent, GROWTH_THRESHOLDS,
+schedulerRoleArn, maxRetryAttempts, retryDelayMinutes, 
+retryBufferMinutes, scheduleCleanupAgeDays
 
 fsx_client, cloudwatch_client, sns, scheduler_client
 
